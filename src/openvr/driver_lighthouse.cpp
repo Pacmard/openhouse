@@ -1505,6 +1505,7 @@ class Provider : public IServerTrackedDeviceProvider {
     if (options.replayPath.empty()) {
       options.radioImageDir = lh::platform::DataDirectory() + "/package/firmwares/radio";
       options.autoRadioUpdate = !std::getenv("LH_NO_AUTO_RADIO_UPDATE");
+      options.saveSteamConfig = true;   // SteamVR's device config cache, as the stock driver keeps it
     }
     // Keep the host's chaperone frame separate from our optimizable room frame.
     std::string reference;
@@ -3022,14 +3023,15 @@ class Provider : public IServerTrackedDeviceProvider {
   // the dongle manager opens with its warning (move it, or turn on compatibility mode), and the overlay shows one in
   // VR from the telemetry.
   void WarnUsbFailsafe() {
-    std::set<std::string> now;
+    std::set<std::string> now, compat;
     for (const auto& d : session_->DoormanDongles())
-      if (d.usbMode == 2) now.insert(d.serial);
+      if (d.usbMode == 2) { now.insert(d.serial); if (d.compat) compat.insert(d.serial); }
     for (const auto& serial : now) {
       if (failsafeWarned_.count(serial)) continue;
       Log(lh::LogLevel::Warn, serial + ": USB fail-safe, the dongle manager shows how to fix it");
       if (!StartApp("doorman-dongle-manager", {"--failsafe", serial}))
-        DesktopNotify(serial + " lost its USB connection. Move it to another USB port, or turn on Compatibility Mode in Doorman Dongle Manager.");
+        DesktopNotify(compat.count(serial) ? serial + " lost its USB connection. Move it to another USB port."
+                                           : serial + " lost its USB connection. Move it to another USB port, or turn on Compatibility Mode in Doorman Dongle Manager.");
     }
     failsafeWarned_ = std::move(now);
   }

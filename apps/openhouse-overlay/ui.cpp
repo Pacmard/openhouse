@@ -1417,7 +1417,9 @@ void Ui::CheckUsbFailsafe(const State& s) {
     if (d.usbMode == 2) now.insert(serial);
   for (const auto& serial : now)
     if (!failsafeTold_.count(serial))
-      alerts_.push_back(lh::i18n::Fmt(TR("Doorman Dongle %s lost its USB connection. Move it to another USB port, or turn on Compatibility Mode in Doorman Dongle Manager."),
+      alerts_.push_back(lh::i18n::Fmt(s.dongles.at(serial).compat
+                                          ? TR("Doorman Dongle %s lost its USB connection. Move it to another USB port.")
+                                          : TR("Doorman Dongle %s lost its USB connection. Move it to another USB port, or turn on Compatibility Mode in Doorman Dongle Manager."),
                                       serial.substr(5, 4).c_str()));
   failsafeTold_ = std::move(now);
 }
@@ -2366,7 +2368,7 @@ void Ui::EstimationIntro() {
     ImGui::Spacing();
     ImGui::SeparatorText(TR("What to expect"));
     for (const char* line : {TR("It's an estimate, so the longer a tracker is covered, the more it drifts"),
-                             TR("Trackers are kept for 2 minutes, you can change it later"),
+                             TR("Trackers are kept until they see the base stations again"),
                              TR("Your chest, waist and arms need a headset. A streamed headset only works on SteamVR"),
                              TR("Once light is back, the tracker slides back to where it really is")}) {
       Dot(kBlue, fs * 0.22f);

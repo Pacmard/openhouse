@@ -290,6 +290,9 @@ struct SessionOptions {
   // over-the-air updates (empty: none), and whether a radio too old to track with is updated on its own.
   std::string radioImageDir;
   bool autoRadioUpdate = false;
+  // Live USB: keep SteamVR's device config cache (steamConfigDir) for devices whose config was read, as the
+  // stock driver does: saved when missing, updated (old copy kept) when it differs.
+  bool saveSteamConfig = false;
   // 1.0 and 2.0 base stations together, from the start (SetMixedLight changes it). In a replay
   // it sorts the recorded LH1 pulses; the light modes are the recording's.
   MixedLightOptions mixedLight;
@@ -335,10 +338,10 @@ class Session {
   // (glide time constants, s; 0 = at once) and whether poses carry the acceleration for
   // the host to predict with. Defaults 0.06 s, 0.06 s, true.
   virtual void SetOutputTuning(double positionSmoothing, double rotationSmoothing, bool reportAcceleration) = 0;
-  // settings.json "holdCoveredTrackers"/"holdCoveredControllers"/"holdCoveredSeconds": a tracker (or controller)
-  // that loses all light keeps a valid pose, held in place and turned by its gyro, for up to that long, and is
+  // settings.json "holdCoveredTrackers"/"holdCoveredControllers": a tracker (or controller) that loses all light
+  // keeps a valid pose, held in place and turned by its gyro, for up to holdSeconds (the driver: no limit), and is
   // reported as tracking (Running_OK) while it coasts and holds, since games freeze a tracker reported out
-  // of range. Off, 120 s by default.
+  // of range. Off by default.
   // With body, a covered chest, waist, knee or foot tracker (SetBodyRoles) also swings around the joint above it (the
   // chest around the neck); with arms, a covered elbow tracker, hand tracker or controller does, sized by SetBodyHeight.
   // One device left out of SetHoldCovered (lost when covered); saved in settings.json (holdCoveredExcept).
