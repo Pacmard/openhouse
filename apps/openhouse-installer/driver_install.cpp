@@ -71,7 +71,13 @@ fs::path SteamConfig(const fs::path& steamvr) {
   } catch (const std::exception&) {
     // A folder name that isn't UTF-8: no path can be made of it.
   }
-  return steamvr.parent_path().parent_path().parent_path() / "config";  // .../Steam/config
+  // Nowhere yet (SteamVR has never run): Steam's own, .../Steam/config with SteamVR in Steam's folder.
+  // Another Steam library has none (config.vdf is Steam's), so for a SteamVR there it is the one the
+  // driver and the overlay take too.
+  const fs::path beside = steamvr.parent_path().parent_path().parent_path() / "config";
+  std::error_code ec;
+  if (fs::exists(beside / "config.vdf", ec)) return beside;
+  return Path(lh::platform::SteamRoot() + "/config").make_preferred();
 }
 
 Paths MakePaths(const fs::path& steamvr) {
@@ -287,7 +293,7 @@ bool FlatpakSteam(const fs::path& root) {
   (void)root;
   return false;
 #else
-  return Utf8(root).find("/.var/app/com.valvesoftware.Steam/") != std::string::npos;
+  return FlatpakSteamVR(root, HomeDirectory(), VrPathFile());
 #endif
 }
 
@@ -537,7 +543,7 @@ void InstallDriver(const fs::path& steamvr, const InstallOptions& options, const
   }
   // Picked on the install page or asked for by name: repairs and updates keep it. What the installer
   // chose by itself is chosen again each time, by what is on the computer then.
-  if (options.rememberMode || !lh::platform::Env("OPENHOUSE_INSTALL_MODE").empty())
+  if (options.rememberMode || NamedInstallMode(lh::platform::Env("OPENHOUSE_INSTALL_MODE")))
     SaveSetting("installMode", options.mode == InstallMode::Registered ? "registered" : "dropin");
 #ifndef _WIN32
   // Monado and WiVRn load the driver file in SteamVR's folder, which stays SteamVR's own when openhouse

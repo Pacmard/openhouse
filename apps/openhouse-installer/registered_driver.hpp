@@ -6,6 +6,7 @@
 // the apps and shortcuts, is driver_install.cpp's).
 #pragma once
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -38,13 +39,21 @@ XrSearch HostXrSearch();   // this computer's
 // The first found, by its path.
 std::string FindMonadoOrWivrn(const XrSearch& where);
 
-// Which way the driver goes in while nobody picks on the install page: `asked` (OPENHOUSE_INSTALL_MODE:
-// "registered" or "dropin"), else `saved` (the pick an earlier install was made with), else
-// Registered unless `monadoOrWivrn` (FindMonadoOrWivrn) found one of them.
+// The way OPENHOUSE_INSTALL_MODE and the installer's settings name: "registered" or "dropin" (also
+// "drop-in"), in any letter case. Nothing for anything else, which is taken as if nothing were said.
+std::optional<InstallMode> NamedInstallMode(const std::string& name);
+// Which way the driver goes in while nobody picks on the install page: `asked` (OPENHOUSE_INSTALL_MODE),
+// else `saved` (the pick an earlier install was made with), else Registered unless `monadoOrWivrn`
+// (FindMonadoOrWivrn) found one of them.
 InstallMode ChooseInstallMode(const std::string& asked, const std::string& saved, const std::string& monadoOrWivrn);
 
 // openvrpaths.vrpath: where SteamVR is, and the driver folders it loads besides its own.
 fs::path VrPathFile();
+
+// Whether that SteamVR is Flatpak Steam's (Linux): it is in Flatpak Steam's own folder, or in a Steam
+// library elsewhere (on another disk) that Flatpak Steam's openvrpaths.vrpath names as its SteamVR and
+// this user's own (`vrpaths`, VrPathFile()) doesn't. `home` is the user's home folder.
+bool FlatpakSteamVR(const fs::path& steamvr, const fs::path& home, const fs::path& vrpaths);
 
 struct RegisteredDriver {
   fs::path folder;      // what SteamVR is told about: <data>/driver

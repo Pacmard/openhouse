@@ -30,7 +30,7 @@ struct SteamVR {
 };
 SteamVR FindSteamVR();
 bool IsSteamVRFolder(const fs::path& root);
-bool FlatpakSteam(const fs::path& root);  // Linux: inside Flatpak Steam's folder (not fully tested)
+bool FlatpakSteam(const fs::path& root);  // Linux: Flatpak Steam's SteamVR (FlatpakSteamVR; not fully tested)
 void RememberSteamVR(const fs::path& root);  // installer.json, so the next start finds it
 
 struct DriverStatus {

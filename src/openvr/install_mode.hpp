@@ -33,8 +33,8 @@ const char* OwnIconRoot();
 
 // Whether SteamVR runs its own lighthouse driver this session (driver_lighthouse / enable, read
 // when vrserver starts): the two would claim the same dongles and devices. Off only when SteamVR
-// says so and its settings file does too; a setting that can't be read counts as on, which is
-// what SteamVR makes of a missing one.
+// says so and its settings file, where it can be read, doesn't say otherwise; a setting SteamVR has
+// no answer for counts as on, which is what SteamVR makes of a missing one.
 bool StockDriverOn(vr::IVRSettings* settings);
 
 }  // namespace lh::openvr

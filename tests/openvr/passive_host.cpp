@@ -3,8 +3,8 @@
 //
 // This program stands in for vrserver: the driver tells SteamVR by its host's name, so the program is
 // built as "vrserver_passive_test". The headless host's settings have no driver_lighthouse / enable, which
-// counts as on. Init returns before the driver reads or writes any file of SteamVR's or its own, so
-// nothing on the machine it runs on is touched.
+// counts as on. Init returns before the driver opens any file of SteamVR's; its own log, which says why it
+// stays off, goes to a temporary folder.
 //
 //   vrserver_passive_test driver_openhouse.so [capture.lhraw]
 //
@@ -66,7 +66,8 @@ int main(int argc, char** argv) {
     return 2;
   }
   if (argc > 2 && std::filesystem::exists(argv[2])) SetEnv("LH_REPLAY", argv[2]);
-  // Should the driver start after all, its files stay out of the real config directory.
+  // Its files stay out of the real config and data directories: the log (openhouse's data folder), and the
+  // rest should the driver start after all.
   const auto scratch = std::filesystem::temp_directory_path() / ("lh_passive_host_" + std::to_string(
 #ifdef _WIN32
       _getpid()
@@ -75,6 +76,11 @@ int main(int argc, char** argv) {
 #endif
       ));
   std::filesystem::create_directories(scratch);
+#ifdef _WIN32
+  SetEnv("LOCALAPPDATA", scratch.string());
+#else
+  SetEnv("XDG_DATA_HOME", scratch.string());
+#endif
   SetEnv("LH_ROOM_MAP", (scratch / "roommap.json").string());
   SetEnv("LH_REFERENCE_DB", (scratch / "lighthousedb.json").string());
   SetEnv("LH_NO_STOCK_HMD", "1");
@@ -128,6 +134,9 @@ int main(int argc, char** argv) {
     if (w == VRInitError_None) watchdog->Cleanup();
     CHECK(g_wakeUps == 0, "the watchdog woke SteamVR %d times", g_wakeUps);
   }
+#ifdef _WIN32
+  FreeLibrary(lib);   // its log is open until it goes, and Windows deletes no open file
+#endif
   std::error_code ec;
   std::filesystem::remove_all(scratch, ec);
   std::printf(failures ? "%d FAILURES\n" : "PASS\n", failures);

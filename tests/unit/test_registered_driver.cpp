@@ -11,8 +11,14 @@
 #include <chrono>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 #include <thread>
 #include <vector>
+#ifndef _WIN32
+#include <sys/resource.h>
+
+#include <csignal>
+#endif
 
 namespace {
 using namespace openhouse::installer;
@@ -462,9 +468,38 @@ TEST(InstallMode, IsADriverOfItsOwnUnlessMonadoOrWivrnIsThere) {
   EXPECT_EQ(ChooseInstallMode("dropin", "registered", none), InstallMode::DropIn);
   EXPECT_EQ(ChooseInstallMode("Registered", "dropin", monado), InstallMode::Registered);
   EXPECT_EQ(ChooseInstallMode("drop-in", none, none), InstallMode::DropIn);
-  // Something else written there says nothing.
+  // Something else written there says nothing: it isn't a pick to be remembered either.
   EXPECT_EQ(ChooseInstallMode("yes", "", monado), InstallMode::DropIn);
   EXPECT_EQ(ChooseInstallMode("yes", "no", none), InstallMode::Registered);
+  EXPECT_EQ(NamedInstallMode("REGISTERED"), InstallMode::Registered);
+  EXPECT_EQ(NamedInstallMode("DropIn"), InstallMode::DropIn);
+  for (const char* other : {"", "yes", "register", "drop in", "registered "}) EXPECT_FALSE(NamedInstallMode(other)) << other;
+}
+
+// Flatpak Steam's sandbox sees neither openhouse's folder nor this user's list of driver folders, so its
+// SteamVR gets openhouse in its driver's place (CanRegister), wherever that SteamVR is.
+TEST(InstallMode, TellsFlatpakSteamsSteamVR) {
+  Sandbox s;
+  const fs::path home = s.root / "home", flatpak = home / ".var" / "app" / "com.valvesoftware.Steam";
+  const fs::path library = s.root / "mnt" / "games" / "SteamLibrary" / "steamapps" / "common" / "SteamVR";
+  fs::create_directories(library);
+  const auto runs = [](const fs::path& list, const fs::path& steamvr) {
+    Write(list, "{\"runtime\" : [\"" + Sandbox::Escaped(steamvr) + "\"], \"version\" : 1}");
+  };
+  // In its own folder, however the way there is written.
+  EXPECT_TRUE(FlatpakSteamVR(flatpak / ".local" / "share" / "Steam" / "steamapps" / "common" / "SteamVR", home, s.vrpaths));
+  EXPECT_TRUE(FlatpakSteamVR(s.root / "var" / "home" / ".var" / "app" / "com.valvesoftware.Steam" / "SteamVR", home, s.vrpaths));
+  // No Flatpak Steam here: neither the SteamVR this user's list names nor one nothing is known of.
+  EXPECT_FALSE(FlatpakSteamVR(s.steamvr, home, s.vrpaths));
+  EXPECT_FALSE(FlatpakSteamVR(library, home, s.vrpaths));
+  // In a Steam library on another disk: Flatpak Steam's own list names it.
+  runs(flatpak / ".config" / "openvr" / "openvrpaths.vrpath", library);
+  EXPECT_TRUE(FlatpakSteamVR(library, home, s.vrpaths));
+  EXPECT_TRUE(FlatpakSteamVR(library / "", home, s.vrpaths));
+  EXPECT_FALSE(FlatpakSteamVR(s.steamvr, home, s.vrpaths));
+  // This user's Steam runs that same SteamVR too: its list is the one openhouse is registered in.
+  runs(s.vrpaths, library);
+  EXPECT_FALSE(FlatpakSteamVR(library, home, s.vrpaths));
 }
 
 // ---- what an install and an uninstall do with the driver's files ----
@@ -581,6 +616,16 @@ TEST(DriverFiles, KeepsAGoodCopyOfSteamVRsDriver) {
       EXPECT_EQ(Read(f.target), StockDriver('1')) << damaged.size();
       EXPECT_FALSE(fs::exists(f.backup));
     }
+    {
+      // openhouse in SteamVR's driver's place once more: the kept copy stays the one that is kept.
+      Sandbox s;
+      const DriverFiles f = s.Files();
+      InstallDropInDriver(f, s.library, s.libraries, s.logger);
+      Write(f.target, damaged);
+      InstallDropInDriver(f, s.library, s.libraries, s.logger);
+      EXPECT_EQ(Read(f.target), Read(s.library)) << damaged.size();
+      EXPECT_EQ(Read(f.backup), StockDriver('1')) << damaged.size();
+    }
   }
   // openhouse in SteamVR's driver's place with no copy of SteamVR's kept: said, and nothing done.
   {
@@ -695,6 +740,54 @@ TEST(DriverFiles, AStepThatFailsLeavesALighthouseDriverThatWorks) {
     EXPECT_EQ(Read(f.registered.settings), cut);
   }
 }
+
+#ifndef _WIN32
+// While it lives no file grows past 100 kB: to a copy, a disk that fills up.
+struct FullDisk {
+  rlimit was{};
+  FullDisk() {
+    std::signal(SIGXFSZ, SIG_IGN);   // the write fails, rather than ending the tests
+    getrlimit(RLIMIT_FSIZE, &was);
+    const rlimit now{100000, was.rlim_max};
+    setrlimit(RLIMIT_FSIZE, &now);
+  }
+  ~FullDisk() {
+    setrlimit(RLIMIT_FSIZE, &was);
+    std::signal(SIGXFSZ, SIG_DFL);
+  }
+};
+
+// An update goes in whole or not at all: where the disk fills up while the driver or one of its
+// libraries is copied, the driver that is there stays, with the libraries it came with.
+TEST(DriverFiles, AnUpdateThatCantBeCopiedLeavesTheDriverThatIsThere) {
+  for (const bool inPlace : {false, true})
+    for (const std::string tooBig : {"driver", "library"}) {
+      SCOPED_TRACE(tooBig + (inPlace ? ", in SteamVR's driver's place" : ", registered"));
+      Sandbox s;
+      const DriverFiles f = s.Files();
+      const auto install = inPlace ? InstallDropInDriver : InstallRegisteredDriver;
+      const fs::path driver = inPlace ? f.target : f.registered.file;
+      install(f, s.library, s.libraries, s.logger);
+      const std::string before = Read(driver);
+      const size_t files = FilesIn(driver.parent_path());
+      const auto newer = [&](const std::string& what) { return "a newer " + what + std::string(what == tooBig ? 200000 : 0, ' '); };
+      Write(s.library, "liblh session started openhouse-version:9.9.10;" + newer("driver"));
+      Write(s.libraries / "libusb.so", newer("library"));
+      {
+        const FullDisk full;
+        EXPECT_THROW(install(f, s.library, s.libraries, s.logger), std::runtime_error);
+      }
+      EXPECT_EQ(Read(driver), before);
+      EXPECT_EQ(Read(driver.parent_path() / "lh-libs" / "libusb.so"), "a library the driver needs");
+      EXPECT_EQ(FilesIn(driver.parent_path() / "lh-libs"), 1u);
+      EXPECT_EQ(FilesIn(driver.parent_path()), files);   // nothing left of the copying
+      EXPECT_FALSE(fs::exists(driver.parent_path() / "lh-libs.new"));
+      install(f, s.library, s.libraries, s.logger);      // and with room for it the same update goes in
+      EXPECT_EQ(Read(driver), Read(s.library));
+      EXPECT_EQ(Read(driver.parent_path() / "lh-libs" / "libusb.so"), newer("library"));
+    }
+}
+#endif
 
 // SteamVR's lighthouse driver turned off is openhouse's doing. Neither an uninstall nor an install
 // into that driver's place leaves it off, also when the rest of that install is gone already.

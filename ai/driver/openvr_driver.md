@@ -108,7 +108,9 @@ Windows and Linux. DropIn is for Monado and WiVRn, which load the file in SteamV
 `external_drivers` nor `driver_lighthouse.enable`): it is chosen when `FindMonadoOrWivrn` finds one
 of them (a program on PATH, a settings or data folder, WiVRn's Flatpak, the active OpenXR runtime) or the install
 page's box "I use Monado or WiVRn" is ticked, and always for Flatpak Steam (`CanRegister`: its
-sandbox sees neither the folder nor the list). `OPENHOUSE_INSTALL_MODE=registered|dropin` overrides.
+sandbox sees neither the folder nor the list; `FlatpakSteamVR` tells its SteamVR by the folder, or, in
+a Steam library on another disk, by the `openvrpaths.vrpath` it keeps under
+`~/.var/app/com.valvesoftware.Steam/.config`). `OPENHOUSE_INSTALL_MODE=registered|dropin` overrides.
 A pick (the box or the variable) is kept as `installMode` in the installer's settings; what the
 installer chose by itself is chosen again on every install.
 
@@ -120,9 +122,11 @@ that the settings and the list can be edited, undoes an older drop-in (SteamVR's
 SteamVR's driver is turned back on. vrpathreg forces that order (below): a SteamVR it opens reads
 `steamvr.vrsettings` and its list of apps once and writes them back from memory, so what is written
 for SteamVR after the folder is listed can be lost. A step that fails leaves a lighthouse driver
-that works. Uninstall turns SteamVR's driver back on first, then unregisters, then removes the
-folder. Other folders in `external_drivers` whose manifest says `openhouse` are unregistered:
-vrserver would load the first and skip the rest.
+that works: the driver and its libraries (`lh-libs`) are copied beside the ones there first, in both
+kinds of install (`PutDriver`), so a full disk stops an update with the old driver whole. Uninstall
+turns SteamVR's driver back on first, then unregisters, then removes the folder. Other folders in
+`external_drivers` whose manifest says `openhouse` are unregistered: vrserver would load the first
+and skip the rest.
 
 `vrpathreg` on Windows takes its arguments in the ANSI code page and stores the bytes as they came: a
 non-ASCII path ends up as bytes that aren't UTF-8, or with its letters replaced, and the exit code
@@ -160,10 +164,11 @@ Linux the same day (WSL2, Ubuntu 24.04; zig 0.17.1's clang with libc++, not GCC)
 (`dladdr` gives the name it was loaded by), the installer's search for Monado and WiVRn was run in
 made-up home folders, and with `RunProcess` in `RunUnheard`'s place
 `DoesNotWaitForWhatVrpathregLeavesRunning` fails there (8 s). Every source file was compiled for
-Linux (OpenGL from a stand-in header) and, with mingw-w64's headers, for Windows: 135 and 120 of 140
-compile, and the rest stop at the same errors without this change (no OpenXR header, POSIX names a
-strict `-std=c++20` hides, a header vcpkg configured for MSVC, the oracle tests' libstdc++ layouts,
-Linux-only programs); `lh_installer_tests` built that way passes on Windows. Not verified: a real
+Linux (OpenGL from a stand-in header) and, with mingw-w64's headers, for Windows: 134 and 120 of 140
+compile, and the rest stop at the same errors without this change (no OpenXR header, `environ`
+declared again without `extern "C"`, POSIX names a strict `-std=c++20` hides, a header vcpkg
+configured for MSVC, the oracle tests' path to SteamVR's driver and libstdc++ layouts, Linux-only
+programs); `lh_installer_tests` built that way passes on Windows. Not verified: a real
 headset, controllers or dongles with the registered driver, the installer's window and its whole
 `InstallDriver` in a real SteamVR, the watchdog inside Steam, GCC with libstdc++ and the whole build
 and its CMake on Linux and under MinGW (CI builds both), the driver's own tests on Linux

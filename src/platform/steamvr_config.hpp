@@ -4,7 +4,7 @@
 //                        own folder; what `vrpathreg adddriver` and `removedriver` edit.
 //   steamvr.vrsettings   "driver_<name>": {"enable", "blocked_by_safe_mode"}: SteamVR's switch for
 //                        every driver, its own lighthouse driver included (Settings > Startup /
-//                        Shutdown > Manage Add-ons), read once when SteamVR starts.
+//                        Shutdown > Manage Add-Ons), read once when SteamVR starts.
 // Text in, text out: the installer, the overlay's session check, the driver and the tests share
 // this one reading of them, and whoever calls reads and writes the files.
 #pragma once

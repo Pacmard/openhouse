@@ -118,9 +118,9 @@ void RestoreStockDriver(const DriverFiles& p, const LogLine& log) {
   log("Put SteamVR's own driver back");
 }
 
-// What an install as a driver of its own finds in SteamVR's driver's place.
+// What an install, of either kind, finds in SteamVR's driver's place.
 struct InPlace {
-  bool openhouse = false;   // openhouse's, from an install of the other kind, SteamVR's own kept beside it
+  bool openhouse = false;   // openhouse's, SteamVR's own kept beside it
   bool damaged = false;     // no driver at all, with a copy of SteamVR's kept (DamagedDriver)
 };
 InPlace ReadInPlace(const DriverFiles& p) {
@@ -148,6 +148,67 @@ std::string SwitchedSettings(const RegisteredDriver& d, bool openhouse, std::str
   if (!changed)
     throw std::runtime_error(Utf8(d.settings) + " isn't what SteamVR writes, so it was left as it is. Start SteamVR once, close it, then try again.");
   return *changed;
+}
+
+// The package's driver, read whole.
+std::string PackagedDriver(const fs::path& library) {
+  std::string bytes;
+  if (!ReadFile(library, &bytes)) throw std::runtime_error("Couldn't read " + Utf8(library) + ". Extract the whole package and run the installer from there.");
+  return bytes;
+}
+
+// Where a file or folder is written before it goes in `of`'s place: beside it, on the same disk.
+// Whatever is still there at the end goes.
+struct Spare {
+  fs::path path;
+  explicit Spare(const fs::path& of) : path(of) { path += ".new"; Clear(); }
+  ~Spare() { Clear(); }
+  Spare(const Spare&) = delete;
+  Spare& operator=(const Spare&) = delete;
+  void Clear() const {
+    std::error_code ec;
+    fs::remove_all(path, ec);
+  }
+};
+
+// The package's driver as `file`, with its private libraries (Linux: `libraries`, the package's
+// lh-libs) beside it. An update writes over the only lighthouse driver SteamVR has turned on, so all
+// of it is copied beside what is there first: a copy that fails half way (a full disk) fails on the
+// spare one, with the installed driver still whole. Then the spares go in its place.
+void PutDriver(const fs::path& library, const fs::path& libraries, const fs::path& file) {
+  const std::string packaged = PackagedDriver(library);
+  const Spare spare(file);
+#ifndef _WIN32
+  std::error_code ec;
+  const fs::path own = file.parent_path() / "lh-libs";
+  const Spare spareLibraries(own);
+  const bool withLibraries = fs::is_directory(libraries, ec);
+  if (withLibraries) {
+    fs::create_directories(spareLibraries.path, ec);
+    for (const auto& e : fs::directory_iterator(libraries))
+      if (e.is_regular_file(ec)) CopyOver(e.path(), spareLibraries.path / e.path().filename());
+  }
+#else
+  (void)libraries;
+#endif
+  CopyOver(library, spare.path);
+  if (FileText(spare.path) != packaged)
+    throw std::runtime_error("Couldn't copy the driver to " + Utf8(file.parent_path()) + ". Check the free space on that disk, then try again.");
+#ifndef _WIN32
+  if (withLibraries) {
+    // Replaced as a whole: a library an older version had and this one doesn't must not linger.
+    fs::remove_all(own, ec);
+    fs::rename(spareLibraries.path, own, ec);
+    if (ec) throw std::runtime_error("Couldn't write " + Utf8(own) + ": " + ec.message());
+  }
+#endif
+  try {
+    lh::platform::ReplaceFile(spare.path, file);
+  } catch (const std::exception&) {
+    CopyOver(spare.path, file);   // a program has the old one loaded (Windows): its way around that
+  }
+  if (FileText(file) != packaged)
+    throw std::runtime_error("The installed driver doesn't match the package's. Close Steam and SteamVR, then try again.");
 }
 
 // Stops an install where SteamVR's list of driver folders couldn't take the driver's, as far as can
@@ -211,19 +272,33 @@ std::string FindMonadoOrWivrn(const XrSearch& where) {
   return {};
 }
 
+std::optional<InstallMode> NamedInstallMode(const std::string& name) {
+  const std::string lower = Lower(name);
+  if (lower == "registered") return InstallMode::Registered;
+  if (lower == "dropin" || lower == "drop-in") return InstallMode::DropIn;
+  return std::nullopt;
+}
+
 InstallMode ChooseInstallMode(const std::string& asked, const std::string& saved, const std::string& monadoOrWivrn) {
-  const auto named = [](const std::string& text) -> std::optional<InstallMode> {
-    const std::string name = Lower(text);
-    if (name == "registered") return InstallMode::Registered;
-    if (name == "dropin" || name == "drop-in") return InstallMode::DropIn;
-    return std::nullopt;   // nothing said, or nothing we know: as if it weren't there
-  };
-  if (const auto mode = named(asked)) return *mode;
-  if (const auto mode = named(saved)) return *mode;
+  if (const auto mode = NamedInstallMode(asked)) return *mode;
+  if (const auto mode = NamedInstallMode(saved)) return *mode;
   return monadoOrWivrn.empty() ? InstallMode::Registered : InstallMode::DropIn;
 }
 
 fs::path VrPathFile() { return Path(lh::platform::OpenVRPathsFile()); }
+
+bool FlatpakSteamVR(const fs::path& steamvr, const fs::path& home, const fs::path& vrpaths) {
+  // Its own folder, by whatever way it is reached (/home is a link on some systems).
+  if (steamvr.generic_u8string().find(u8"/.var/app/com.valvesoftware.Steam/") != std::u8string::npos) return true;
+  // SteamVR writes the folder it runs from ("runtime") into the file it reads its driver folders from.
+  const auto names = [&steamvr](const fs::path& list) {
+    std::error_code ec;
+    for (const std::string& runtime : lh::platform::JsonStringList(FileText(list), "runtime"))
+      if (sv::FolderKey(runtime) == sv::FolderKey(Utf8(steamvr)) || fs::equivalent(Path(runtime), steamvr, ec)) return true;
+    return false;
+  };
+  return names(home / ".var" / "app" / "com.valvesoftware.Steam" / ".config" / "openvr" / "openvrpaths.vrpath") && !names(vrpaths);
+}
 
 RegisteredDriver RegisteredDriverPaths(const fs::path& steamvr, const fs::path& data, const fs::path& config) {
   RegisteredDriver d;
@@ -253,8 +328,7 @@ RegisteredState ReadRegisteredState(const RegisteredDriver& d) {
 
 void WriteDriverFolder(const RegisteredDriver& d, const fs::path& library, const fs::path& libraries) {
   std::error_code ec;
-  std::string packaged;   // before anything is written: a package without its driver changes nothing
-  if (!ReadFile(library, &packaged)) throw std::runtime_error("Couldn't read " + Utf8(library) + ". Extract the whole package and run the installer from there.");
+  PackagedDriver(library);   // before anything is written: a package without its driver changes nothing
   // SteamVR's files first: a folder with the library and no manifest isn't a driver to it.
   for (const auto& f : lh::embedded::kDriverFolder) {
     const fs::path to = d.folder / Path(f.name);
@@ -264,43 +338,7 @@ void WriteDriverFolder(const RegisteredDriver& d, const fs::path& library, const
   // Old copies CopyOver moved aside because a program still had them loaded (Windows).
   for (const auto& e : fs::directory_iterator(d.directory, ec))
     if (Utf8(e.path().filename()).find(".old-") != std::string::npos) RemoveFile(e.path());
-#ifndef _WIN32
-  // The driver's private libraries (lh-libs next to it), replaced as a whole: a library an older
-  // version had and this one doesn't must not linger.
-  if (fs::is_directory(libraries, ec)) {
-    fs::remove_all(d.directory / "lh-libs", ec);
-    fs::create_directories(d.directory / "lh-libs", ec);
-    for (const auto& e : fs::directory_iterator(libraries, ec))
-      if (e.is_regular_file(ec)) CopyOver(e.path(), d.directory / "lh-libs" / e.path().filename());
-  }
-#else
-  (void)libraries;
-#endif
-#ifdef _WIN32
-  // By way of a spare copy beside it. An update writes over the only lighthouse driver SteamVR has
-  // turned on, and Windows copies into the file itself: a copy that fails half way (a full disk)
-  // has to fail on the spare one, with the installed driver still whole. Then one step puts the
-  // spare in its place, or, while a program has the old one loaded, CopyOver's way around that.
-  fs::path spare = d.file;
-  spare += ".new";
-  CopyOver(library, spare);
-  std::string copied;
-  if (!ReadFile(spare, &copied) || copied != packaged) {
-    RemoveFile(spare);
-    throw std::runtime_error("Couldn't copy the driver to " + Utf8(d.directory) + ". Check the free space on that disk, then try again.");
-  }
-  try {
-    lh::platform::ReplaceFile(spare, d.file);
-  } catch (const std::exception&) {
-    CopyOver(spare, d.file);
-    RemoveFile(spare);
-  }
-#else
-  CopyOver(library, d.file);   // a new file renamed over the old one
-#endif
-  std::string installed;
-  if (!ReadFile(d.file, &installed) || installed != packaged)
-    throw std::runtime_error("The installed driver doesn't match the package's. Close Steam and SteamVR, then try again.");
+  PutDriver(library, libraries, d.file);
 }
 
 void RemoveDriverFolder(const RegisteredDriver& d) {
@@ -343,33 +381,20 @@ void SwitchDrivers(const RegisteredDriver& d, bool openhouse, const LogLine& log
 
 void InstallDropInDriver(const DriverFiles& p, const fs::path& library, const fs::path& libraries, const LogLine& log) {
   std::error_code ec;
+  const InPlace found = ReadInPlace(p);   // an install that can't be finished stops here, with nothing written
   // SteamVR's lighthouse driver is about to be openhouse, so SteamVR has to have it on, and an install
   // of the other kind turned it off. Back on first, while nothing else has changed: should SteamVR's
   // settings not take it, the install stops with SteamVR as it was, rather than with openhouse in a
   // place SteamVR doesn't load from. Settings that say nothing of it are left alone.
   const RegisteredState state = ReadRegisteredState(p.registered);
   if (state.listed || !state.stockOn || fs::exists(p.registered.folder, ec)) SwitchDrivers(p.registered, false, log);
-  const bool isOurs = Contents(p.target).find(kOpenhouseMarker) != std::string::npos;
-  if (!isOurs) {
+  // SteamVR's own driver is kept beside openhouse's. What is no driver at all (DamagedDriver) doesn't
+  // go over the copy kept already: that one is SteamVR's driver, and there's no other.
+  if (!found.openhouse && !found.damaged) {
     CopyOver(p.target, p.backup);
     log("Saved SteamVR's own driver as " + Utf8(p.backup.filename()));
-  } else if (!fs::exists(p.backup, ec)) {
-    throw std::runtime_error("openhouse is installed but SteamVR's own driver isn't kept next to it. Verify SteamVR's files in Steam (Properties > Installed Files), then install again.");
   }
-#ifndef _WIN32
-  // The driver's private libraries (lh-libs next to it).
-  if (fs::is_directory(libraries, ec)) {
-    // Replaced as a whole: a library an older version had and this one doesn't must not linger.
-    fs::remove_all(p.directory / "lh-libs", ec);
-    fs::create_directories(p.directory / "lh-libs", ec);
-    for (const auto& e : fs::directory_iterator(libraries, ec))
-      if (e.is_regular_file(ec)) CopyOver(e.path(), p.directory / "lh-libs" / e.path().filename());
-  }
-#else
-  (void)libraries;
-#endif
-  CopyOver(library, p.target);
-  if (Contents(p.target) != Contents(library)) throw std::runtime_error("The installed driver doesn't match the package's. Close Steam and SteamVR, then try again.");
+  PutDriver(library, libraries, p.target);
   log("Installed the openhouse driver");
   // An install of the other kind must not leave a second openhouse beside this one. Neither step
   // stops this install: the driver is in, and beside a lighthouse driver that is on (openhouse, now)

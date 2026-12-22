@@ -174,7 +174,11 @@ void CopyOver(const fs::path& from, const fs::path& to) {
     if (!ec) fs::permissions(temp, fs::status(from).permissions() | fs::perms::owner_write, ec);
   }
   if (!ec) fs::rename(temp, to, ec);
-  if (ec) throw std::runtime_error("Couldn't copy " + Utf8(from) + " to " + Utf8(to) + ": " + ec.message());
+  if (ec) {
+    const std::string why = ec.message();
+    fs::remove(temp, ec);   // a copy cut short (a full disk) isn't left there
+    throw std::runtime_error("Couldn't copy " + Utf8(from) + " to " + Utf8(to) + ": " + why);
+  }
 #endif
 }
 

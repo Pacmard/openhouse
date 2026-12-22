@@ -652,10 +652,12 @@ if(LH_BUILD_TESTS)
     # The same run with the library under the name SteamVR's driver "openhouse" has (driver_openhouse, in
     # its own folder): the devices, poses and inputs are the same. LH_NO_STOCK_HMD: under that name the
     # driver would go and load SteamVR's own lighthouse driver from a SteamVR installed on this computer.
+    # LOCALAPPDATA, XDG_DATA_HOME: openhouse's data folder, where every start moves the last session's log aside.
     add_dependencies(lh_openvr_host_test driver_openhouse)
     add_test(NAME openvr_driver_registered COMMAND lh_openvr_host_test "${LH_REGISTERED_DRIVER}"
       ${CMAKE_SOURCE_DIR}/tests/data/captures/session-20261016-142931Z-147083/input.lhraw 14)
-    set_tests_properties(openvr_driver_registered PROPERTIES ENVIRONMENT "LH_NO_STOCK_HMD=1")
+    set_tests_properties(openvr_driver_registered PROPERTIES ENVIRONMENT
+      "LH_NO_STOCK_HMD=1;LOCALAPPDATA=${CMAKE_BINARY_DIR}/test-data;XDG_DATA_HOME=${CMAKE_BINARY_DIR}/test-data")
     # The same library as SteamVR's driver "openhouse" (src/openvr/install_mode.hpp), in a host that
     # passes for vrserver by its name: beside SteamVR's own lighthouse driver it does nothing.
     add_executable(lh_openvr_passive_test tests/openvr/passive_host.cpp)
