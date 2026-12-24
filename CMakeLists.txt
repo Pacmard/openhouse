@@ -20,6 +20,21 @@ else()
   add_compile_options(-Wall -Wextra -Wno-unused-parameter)
   # Release binaries name no path on the builder's machine (__FILE__ in messages).
   add_compile_options(-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=)
+  # The filter is a quarter faster with AVX2, which every PC that runs VR has. Eigen keeps the 16-byte
+  # alignment it has without AVX, so matrices still match a Ceres built without it (a distro's).
+  # The package triplets (cmake/triplets) build Ceres with the same flags.
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-mavx2> $<$<COMPILE_LANGUAGE:C,CXX>:-mfma>
+                        # Only Eigen uses FMA. GCC would also merge a*b+c everywhere else, which rounds the light's
+                        # timing differently from the stock driver's.
+                        $<$<COMPILE_LANGUAGE:C,CXX>:-ffp-contract=off>)
+    add_compile_definitions(EIGEN_MAX_ALIGN_BYTES=16)
+    if(MINGW)
+      # Windows only aligns the stack to 16 bytes and GCC spills 32-byte registers there with
+      # aligned moves, which crash. The assembler turns those into unaligned ones.
+      add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-Wa,-muse-unaligned-vector-move>)
+    endif()
+  endif()
 endif()
 if(WIN32)
   add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
