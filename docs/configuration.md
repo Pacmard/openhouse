@@ -116,7 +116,7 @@ You don't need any of these normally. On Linux, put them in SteamVR's launch opt
 | `LH_MULTISTATION=on\|off` | Force the lhbs multi-station mode on or off for 1.0 base stations |
 | `LH_PREFER_STEAM_CONFIG=1` | Use SteamVR's cached device configs instead of reading them from the devices |
 | `LH_STEAM_ROOT`, `LH_STEAM_CONFIG_DIR`, `STEAMVR_PATH` | Where Steam and SteamVR are, if they can't be found |
-| `OPENHOUSE_INSTALL_MODE=registered\|dropin` | For the installer: `registered` adds openhouse to SteamVR as a driver of its own and switches SteamVR's lighthouse driver off in its settings (the default), `dropin` puts it in the place of SteamVR's driver file (what Monado and WiVRn need, and the default where the installer finds them). Same as the **I use Monado or WiVRn** box on the install page. See [How it's installed](../README.md#how-its-installed) |
+| `OPENHOUSE_INSTALL_MODE=registered\|dropin` | For the installer: `registered` adds openhouse to SteamVR as a driver of its own and switches SteamVR's lighthouse driver off in its settings (the default), `dropin` puts it in the place of SteamVR's driver file (what Monado and WiVRn need, and the default where the installer finds them). Same as the **I use Monado or WiVRn** box on the install page. See [Installing the driver](../README.md#installing-the-driver) |
 | `LH_HAND_POSES`, `LH_HAND_ANIMS` | Where the Index hand animation files are, if they can't be found |
 | `LH_REPLAY=FILE.lhraw` | Run the driver on a recording instead of your devices |
 | `LH_STOCK_FILTER=1` | Turns off openhouse's tracking improvements and uses the stock driver's tracking |
