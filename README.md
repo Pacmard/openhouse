@@ -52,7 +52,6 @@ In any way, thanks to every contributor and user, along with people that did wor
     - [Doorman](#doorman)
   - [Comparison with SteamVR's driver](#comparison-with-steamvrs-driver)
   - [Installing the driver](#installing-the-driver)
-    - [How it's installed](#how-its-installed)
     - [Monado / WiVRn](#monado--wivrn)
     - [NixOS](#nixos)
     - [Updating](#updating)
@@ -164,21 +163,8 @@ To see which version you have, open `openhouse-overlay` (About) or look for `ope
 
 The installer also adds the apps (openhouse-overlay and the dongle manager) to your Start menu on Windows and your app menu on Linux.
 
-### How it's installed
-For SteamVR, openhouse is added as a driver of its own, named `openhouse`. The installer puts it in `%LOCALAPPDATA%\openhouse\driver` on Windows and `~/.local/share/openhouse/driver` on Linux, and registers that folder with SteamVR (`vrpathreg adddriver`), so nothing in SteamVR's folder is replaced and SteamVR updates leave it alone. SteamVR's own lighthouse driver stays where it is and is switched off in SteamVR's settings (`"driver_lighthouse": { "enable": false }` in `steamvr.vrsettings`), because two drivers can't share the same dongles and devices. openhouse still loads it from there for your headset's display. **Uninstall Driver** switches it back on and takes openhouse out of SteamVR's driver folders.
-
-In SteamVR's **Settings > Startup / Shutdown > Manage Add-Ons**, keep `openhouse` on and SteamVR's own driver, **Lighthouse (Index, Vive, ...)**, off. If that one gets turned back on, openhouse stays out of its way and SteamVR tracks your devices with its own driver until **Repair Driver** in the installer (or **Fix** in the overlay) sets it right again. That page can't: SteamVR lists its own driver there only while it's off.
-
-Registering the driver is the installer's last step, because SteamVR may open by itself right then: on Windows, with no headset plugged in, SteamVR's `vrpathreg` starts SteamVR to show that a driver was added. openhouse is already the driver it runs.
-
-An older openhouse took the place of SteamVR's driver file. Installing or updating over one of those moves it: SteamVR's own file goes back in its place.
-
-**Monado and WiVRn** (Linux) load the lighthouse driver file out of SteamVR's folder and know nothing of SteamVR's other drivers, so for them openhouse takes the place of that file as before, with SteamVR's own one kept next to it as `driver_lighthouse.so.stock`. The installer does this when it finds Monado, WiVRn (its Flatpak too) or Envision on your computer, or when you tick **I use Monado or WiVRn** on its install page. SteamVR runs openhouse from there as well. With Flatpak Steam it is always installed this way, as Steam's sandbox doesn't see a driver folder outside it.
-
-To pick the way yourself, tick or untick that box, or set `OPENHOUSE_INSTALL_MODE` to `registered` or `dropin` before you run the installer. It remembers what you picked for updates and repairs.
-
 ### Monado / WiVRn
-Install openhouse with **I use Monado or WiVRn** ticked on the installer's install page (it is ticked already when the installer finds them on your computer), so that it goes into SteamVR's folder. Then start Monado with its `steamvr_lh` driver (`STEAMVR_LH_ENABLE=1`). Monado only takes devices at startup, so turn them on before starting it (or see `preinit` in [Configuration](docs/configuration.md)).
+Install openhouse into SteamVR's folder like above, then start Monado with its `steamvr_lh` driver (`STEAMVR_LH_ENABLE=1`). Monado only takes devices at startup, so turn them on before starting it (or see `preinit` in [Configuration](docs/configuration.md)).
 
 ### NixOS
 Use the flake in this repository instead:
@@ -194,7 +180,7 @@ Then run `openhouse-installer` to install the driver into SteamVR like above.
 When a new version of openhouse is out, you'll get a warning on your desktop and a popup on the overlay when SteamVR starts, and the overlay keeps an "available" note at its top left. Clicking on **Update** opens the changelog and installs the new version for you automatically. SteamVR is closed while it installs (it tells you what will be closed first), so start it again once the installer says it's done.
 
 ### When a SteamVR update replaces openhouse
-With openhouse in the place of SteamVR's driver file (the install for Monado and WiVRn, see [How it's installed](#how-its-installed)), SteamVR updates (and verifying SteamVR's files on Steam) put SteamVR's own lighthouse driver back over openhouse's. The next time SteamVR starts, you'll get a warning on your desktop, a notification in VR and a red bar on top of the overlay
+SteamVR updates (and verifying SteamVR's files on Steam) put SteamVR's own lighthouse driver back over openhouse's. The next time SteamVR starts, you'll get a warning on your desktop, a notification in VR and a red bar on top of the overlay
 
 <div align="center">
 <img src="images/overlay-broken.png" alt="The overlay after a SteamVR update replaced openhouse" width="720">
@@ -205,8 +191,6 @@ With openhouse in the place of SteamVR's driver file (the install for Monado and
 - **Ignore** hides it until the next time SteamVR starts
 
 Both Fix and Uninstall close SteamVR first and show what will be closed. The installer shows **Repair Driver** on its main page in this case too, and **Uninstall Driver** cleans up what's left of openhouse.
-
-Where openhouse is a driver of its own, a SteamVR update doesn't replace it. You get the same warning, saying what happened, when SteamVR's settings no longer run it: SteamVR's own lighthouse driver is on again, openhouse is turned off or blocked (SteamVR's safe mode blocks add-ons after a crash), or its folder is gone from SteamVR's driver folders. **Fix** sets all of that back.
 
 Under Monado/WiVRn you only get the desktop warning, and only with one of the installer's update check options: **Update check with Envision** (an Envision plugin) or **Update check with systemd**.
 
