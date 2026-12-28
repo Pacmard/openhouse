@@ -1534,6 +1534,15 @@ class Provider : public IServerTrackedDeviceProvider {
       std::string ids;
       for (const auto& id : setUp) ids += (ids.empty() ? "" : ", ") + id;
       Log("SteamVR's rooms: on (" + reference + "; Room Setup done for " + (ids.empty() ? std::string("no universe") : ids) + ")");
+      const std::string roomMap = options.roomMapPath.empty() ? lh::platform::ConfigDirectory() + "/roommap.json"
+                                                              : options.roomMapPath;
+      lastUniversePath_ = lh::platform::PathUtf8(lh::platform::FsPath(roomMap).parent_path()) + "/lastroom.json";
+      savedUniverse_ = lh::openvr::LoadLastUniverse(lastUniversePath_);
+      // Without Room Setup SteamVR would ask for it at once, maybe for a room they aren't in.
+      if (setUp.count(std::to_string(savedUniverse_))) {
+        startUniverse_ = savedUniverse_;
+        Log("SteamVR's rooms: starting in the last one, universe " + std::to_string(startUniverse_));
+      }
     }
     if (!steamFrame_) {
       const std::string roomMap = options.roomMapPath.empty() ? lh::platform::ConfigDirectory() + "/roommap.json"
@@ -1685,6 +1694,8 @@ class Provider : public IServerTrackedDeviceProvider {
     setUpUniverses_.clear();
     roomFrame_ = {};
     writtenUniverse_.clear();
+    lastUniversePath_.clear();
+    savedUniverse_ = startUniverse_ = 0;
     lastUniverseWrite_ = -1e300;
     roomPublisher_.Close();
     warnedRoom_.clear();
@@ -1925,12 +1936,13 @@ class Provider : public IServerTrackedDeviceProvider {
         LogLevelTrim(alignment_);
         LogLevelTrim(setUpAlignment_);
         rawFromWorld = BlendFrame(rawFromWorld, universe, now);
+        const uint64_t reported = StartUniverse(universe);
         roomPublisher_.Publish(snapshot_, rawFromWorld, now, session_->RoomResets());
         if (const std::string line = roomPublisher_.TakeLog(); !line.empty()) Log(line);
         rawFromWorld_ = rawFromWorld;
         for (auto& [serial, d] : devices_) {
           d->SetRawTransform(rawFromWorld);
-          d->SetUniverse(universe);
+          d->SetUniverse(reported);
         }
         {
           const std::string expected = ExpectedControllerType();
@@ -1968,14 +1980,15 @@ class Provider : public IServerTrackedDeviceProvider {
           }
         }
         // A repeater on older firmware, heard by a main: updated over the air from the window (0x0035+ both ends;
-        // an older one is updated by plugging it in). Once per repeater.
+        // an older one is updated by plugging it in). Not one that says it has devices of its own:
+        // that's another PC's dongle, maybe on another version. Once per repeater.
         for (const auto& d : session_->DoormanDongles()) {
           if (d.role != 0) continue;
           int mainFw = 0;
           for (const auto& r : session_->Receivers())
             if (r.serial.rfind(d.serial, 0) == 0 && r.firmware) mainFw = r.firmware;
           for (const auto& rep : d.repeaters) {
-            if (rep.serial.empty() || !rep.firmware || rep.firmware == int(DONGLE_FW_VERSION) || rep.firmware < 0x0035 || mainFw < 0x0035 ||
+            if (rep.serial.empty() || rep.paired == 1 || !rep.firmware || rep.firmware == int(DONGLE_FW_VERSION) || rep.firmware < 0x0035 || mainFw < 0x0035 ||
                 updaterFor_.count("repeater " + rep.serial))
               continue;
             updaterFor_.insert("repeater " + rep.serial);
@@ -2205,6 +2218,8 @@ class Provider : public IServerTrackedDeviceProvider {
     uint64_t universe = 0;
   } roomFrame_;
   std::string writtenUniverse_;  // what we last wrote into lighthousedb.json
+  std::string lastUniversePath_;  // lastroom.json
+  uint64_t savedUniverse_ = 0, startUniverse_ = 0;  // what it holds; the one reported until the room is known
   double lastUniverseWrite_ = -1e300;
 
   static std::set<std::string> AllUniverseIds(const std::string& lighthousedb) {
@@ -2265,6 +2280,20 @@ class Provider : public IServerTrackedDeviceProvider {
       *rawFromWorld = hostFrame_.Update(snapshot_, now);
       *universe = 0;  // until decided: no universe to set up (SteamVR waits for one)
     }
+  }
+
+  // Until the base stations tell which room it is, the devices are in the last session's. The universe used to
+  // come only with the first base station, ~10 s in when they start from standby, with overlay apps already
+  // running: one that commits its copy of the chaperone the moment the universe shows up can commit the one from
+  // before it, all zeros, over the user's Room Setup.
+  uint64_t StartUniverse(uint64_t universe) {
+    if (!universe) return startUniverse_;
+    startUniverse_ = 0;   // known from here on: a later room without a universe reports none
+    if (universe != savedUniverse_ && !replay_ && !lastUniversePath_.empty()) {
+      savedUniverse_ = universe;
+      if (!lh::openvr::SaveLastUniverse(lastUniversePath_, universe)) Log(lh::LogLevel::Warn, "cannot write " + lastUniversePath_);
+    }
+    return universe;
   }
 
   // Our room as a lighthousedb.json universe: its learned bases where the host frame has
@@ -3052,7 +3081,8 @@ class Provider : public IServerTrackedDeviceProvider {
           if (r.serial.empty() || !(r.answering || r.wireless)) continue;
           // the main's own view first: it relays through this one now (its LED state comes over the air, late)
           const bool relaying = d.relaying && r.answering && r.answersPerSec > 0;
-          seen["OHDG-" + upper(r.serial)] = state(relaying ? 2 : r.state == 2 || r.state == 3 ? 1 : r.state, r.firmware);
+          seen["OHDG-" + upper(r.serial)] = state(relaying ? 2 : r.state == 2 || r.state == 3 ? 1 : r.state,
+                                                   r.paired == 1 ? 0 : r.firmware);   // (no update offered for another PC's dongle)
         }
       } else if (d.role == 1 && d.serial.size() >= 13 && d.following && d.state != 0) {
         // plugged in here and connected to a main (one still looking isn't listed): its own state (its firmware:

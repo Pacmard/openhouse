@@ -727,7 +727,7 @@ TEST(DoormanHomesPlan, OneTwoThreeAndMoreDongles) {
     for (uint16_t h : lh::usb::DoormanHomes(n, n == 4)) {
       EXPECT_EQ(all & h, 0);
       all |= h;
-      EXPECT_GE(__builtin_popcount(h), 4);
+      EXPECT_GE(lh::usb::DoormanPopcount(h), 4);
     }
     EXPECT_EQ(all, 0xFFFF);
   }
@@ -768,6 +768,42 @@ TEST_F(Doorman, TwoDonglesSplitTheChannelsAndOneLeftGetsThemAllBack) {
   Step();
   Step();
   EXPECT_EQ(LastHome("B0"), 0xFFFF);
+}
+
+// Firmware that shares the channels out over the air (it answers the home in use) is left to it, until the user picks
+// channels or an older dongle is among them.
+TEST_F(Doorman, DonglesThatShareTheChannelsThemselvesGetNoHomes) {
+  const auto home = [](uint8_t lo, uint8_t hi) {
+    std::vector<uint8_t> r(64, 0);
+    r[0] = 0x36; r[1] = 1; r[3] = r[4] = 0xFF; r[9] = lo; r[10] = hi;
+    return r;
+  };
+  Plug("A", L"TESTA");
+  Plug("B", L"TESTB");
+  Step();
+  Queue("A0", Info(0x005D));
+  Queue("B0", Info(0x005D));
+  Step();
+  Step();
+  Queue("A0", home(0xFF, 0xFF));
+  Queue("B0", home(0x55, 0x55));
+  Step();
+  Connect("A", 0, kA1, 0b1);
+  Connect("B", 0, kB1, 0b1);
+  Step();
+  EXPECT_EQ(LastHome("A0"), 0xFFFF);
+  EXPECT_EQ(LastHome("B0"), 0xFFFF);
+  EXPECT_EQ(sink.CountContaining("they share the radio channels out themselves"), 1u);
+  EXPECT_EQ(sink.CountContaining("radio channels split between them"), 0u);
+
+  lh::DoormanChannelPolicy policy;
+  policy.globalBlacklist = 0x000F;
+  transport->SetDoormanChannelPolicy(policy);
+  Step();
+  Step();
+  EXPECT_EQ(LastHome("A0") & 0x000F, 0);   // the user's choice wins
+  EXPECT_EQ(LastHome("B0") & 0x000F, 0);
+  EXPECT_EQ(LastHome("A0") & LastHome("B0"), 0);
 }
 
 TEST_F(Doorman, ADongleTooOldForItsShareKeepsAllChannelsAndIsReported) {
@@ -1744,6 +1780,8 @@ struct RepeaterFirmware {
   bool relaying = false;
   uint32_t autoBase = 0, autoId = 0;   // main: repeater 0 joined on its own (net base, device id), 0 none
   int firmware = 0;             // answers 0x01 with this firmware (0: only with slot8, firmware 0)
+  bool ownRole = false;         // role 1 taken on its own (0x3F: role 0, running 1)
+  int autoPaired = 0;           // the auto repeater's byte for devices of its own: 0 not known, 1 none, 2 some
   static constexpr uint32_t kMainBase = 0x21436587;
   void operator()(fake::Handle& h, const std::vector<uint8_t>& w) const {
     const uint8_t cmd = w[1];
@@ -1754,7 +1792,7 @@ struct RepeaterFirmware {
     auto put = [](uint8_t* p, double v) { const uint32_t u = uint32_t(v); std::memcpy(p, &u, 4); };
     if (cmd == 0x3F) {
       if (upstream) { r[2] = 1; h.input.push_back(r); return; }
-      d[0] = d[11] = uint8_t(role); d[1] = 0;
+      d[0] = ownRole ? 0 : uint8_t(role); d[11] = uint8_t(role); d[1] = 0;
       put(d + 2, role ? kMainBase : 0); std::memcpy(d + 6, &netBase, 4); d[10] = uint8_t(role ? 0 : mask);
     } else if (cmd == 0x23 && w[3] == 0) {
       put(d, 1000 * s); put(d + 4, 900 * s);   // polls, answers (relayed ones too): 10 % loss
@@ -1767,6 +1805,7 @@ struct RepeaterFirmware {
       d[33] = uint8_t(mask); d[36] = relaying; d[38] = autoBase ? 1 : 0; put(d + 39, autoBase);
     } else if (cmd == 0x3E && w[3] == 2) {
       put(d + 1, autoBase); put(d + 1 + 4, autoId);   // the auto repeater's net base and device id
+      d[41] = uint8_t(autoPaired);
     } else if (cmd == 0x3E && w[3] == 1 && w[4] == 0) {
       put(d + 1, 50 * s); put(d + 1 + 4, 40 * s);   // slot 0: relayed, taken
     } else if (cmd == 0x3E && w[3] == 1 && w[4] == 4) {
@@ -1836,7 +1875,46 @@ TEST_F(Doorman, MainAndRepeaterStatusAndRates) {
   EXPECT_NEAR(rb.heardPerSec[0], 100, 1);
   EXPECT_EQ(rb.heardRssi[0], -62);
   EXPECT_LT(b->viaRepeaterPerSec, 0);
-  EXPECT_FALSE(transport->SetPairing("OHDG-TESTB/0", 1000));   // a repeater can't be a pairing target
+  EXPECT_FALSE(transport->SetPairing("OHDG-TESTB/0", 1000));   // one set up as a repeater can't be a pairing target
+}
+
+// One that became a repeater on its own takes a pairing (it's a dongle again then). Its free slots are offered after
+// the other dongles'.
+TEST_F(Doorman, ARepeaterOnItsOwnCanBePairedTo) {
+  Plug("A", L"TESTA");
+  Plug("B", L"TESTB");
+  RepeaterFirmware rep{false, 1, 0x0A0B0C0D, &t, t};
+  rep.ownRole = true;
+  const RepeaterFirmware main{false, 0, RepeaterFirmware::kMainBase, &t, t};
+  fake::onWrite = [&](fake::Handle& h, const std::vector<uint8_t>& w) { (h.path[0] == 'A' ? rep : main)(h, w); };
+  for (int i = 0; i < 12; ++i) Step();
+  for (const auto& r : transport->DoormanRepeaters())
+    if (r.serial == "OHDG-TESTA") { EXPECT_EQ(r.role, 1); EXPECT_TRUE(r.autoRole); }
+  const auto receivers = transport->Receivers();
+  ASSERT_GE(receivers.size(), 2u);
+  EXPECT_EQ(receivers.front().serial.rfind("OHDG-TESTB/", 0), 0u);
+  EXPECT_EQ(receivers.back().serial.rfind("OHDG-TESTA/", 0), 0u);
+  const size_t before = Sent("A0", 0x24);
+  EXPECT_TRUE(transport->SetPairing("OHDG-TESTA/0", 10000));
+  Step();
+  EXPECT_EQ(Sent("A0", 0x24), before + 1);
+}
+
+// Whether a repeater has devices of its own (then it isn't updated from here).
+TEST_F(Doorman, ARepeaterSaysWhetherItHasItsOwnDevices) {
+  Plug("A", L"TESTA");
+  RepeaterFirmware main{false, 0, RepeaterFirmware::kMainBase, &t, t};
+  main.firmware = 0x0060; main.autoBase = 0x01030507; main.autoId = 0xAABBCCDD;
+  int byte = 0;
+  fake::onWrite = [&](fake::Handle& h, const std::vector<uint8_t>& w) { main.autoPaired = byte; main(h, w); };
+  const int want[] = {-1, 0, 1};
+  for (byte = 0; byte < 3; ++byte) {
+    for (int i = 0; i < 24; ++i) Step();
+    const auto reps = transport->DoormanRepeaters();
+    ASSERT_EQ(reps.size(), 1u);
+    ASSERT_EQ(reps[0].repeaters.size(), 1u);
+    EXPECT_EQ(reps[0].repeaters[0].paired, want[byte]);
+  }
 }
 
 namespace {
